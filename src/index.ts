@@ -30,6 +30,24 @@ type AILogType =
 
 export type PermissionMode = "plan" | "acceptEdits" | "fullAuto";
 
+export const CLI_SUPPORTED_PERMISSION_MODES: readonly PermissionMode[] = [
+  "plan",
+  "acceptEdits",
+  "fullAuto",
+];
+
+interface AIProviderCapabilities {
+  streaming: boolean;
+  vision: boolean;
+  fileAttachments: boolean;
+  toolUse: boolean;
+  mcpSupport: boolean;
+  voiceMode: boolean;
+  cancelSupport: boolean;
+  modelListing: boolean;
+  supportedPermissionModes?: PermissionMode[];
+}
+
 interface AISessionConfig {
   name: string;
   agentType: string;
@@ -123,9 +141,10 @@ interface AIAgentProvider {
   listSessions(): Promise<AISession[]>;
   getSessionStatus(sessionId: string): Promise<AISessionStatus>;
   healthCheck(): Promise<{ ok: boolean; message?: string }>;
-  getCapabilities?(): Record<string, boolean>;
+  getCapabilities?(): AIProviderCapabilities;
   getMode?(): ProviderMode;
   setMode?(_mode: ProviderMode): void;
+  getSupportedPermissionModes?(mode?: ProviderMode): PermissionMode[];
 }
 
 interface LogIngester {
@@ -211,6 +230,16 @@ class ProviderImpl implements AIAgentProvider {
   }
 
   async createSession(config: AISessionConfig): Promise<AISession> {
+    if (
+      config.permissionMode !== undefined &&
+      !(CLI_SUPPORTED_PERMISSION_MODES as readonly string[]).includes(
+        config.permissionMode,
+      )
+    ) {
+      throw new Error(
+        `Aider does not support permissionMode '${String(config.permissionMode)}'. Supported CLI modes: ${CLI_SUPPORTED_PERMISSION_MODES.join(", ")}.`,
+      );
+    }
     const id =
       (config.providerConfig?.["sessionId"] as string) || crypto.randomUUID();
     const now = new Date().toISOString();
@@ -352,6 +381,16 @@ class ProviderImpl implements AIAgentProvider {
   ): Promise<void> {
     const s = this.sessions.get(sessionId);
     if (s) {
+      if (
+        config.permissionMode !== undefined &&
+        !(CLI_SUPPORTED_PERMISSION_MODES as readonly string[]).includes(
+          config.permissionMode,
+        )
+      ) {
+        throw new Error(
+          `Aider does not support permissionMode '${String(config.permissionMode)}'. Supported CLI modes: ${CLI_SUPPORTED_PERMISSION_MODES.join(", ")}.`,
+        );
+      }
       Object.assign(s.config, config);
       s.updatedAt = new Date().toISOString();
     }
@@ -398,7 +437,7 @@ class ProviderImpl implements AIAgentProvider {
     }
   }
 
-  getCapabilities() {
+  getCapabilities(): AIProviderCapabilities {
     return {
       streaming: false,
       vision: false,
@@ -408,10 +447,15 @@ class ProviderImpl implements AIAgentProvider {
       voiceMode: false,
       cancelSupport: true,
       modelListing: false,
+      supportedPermissionModes: this.getSupportedPermissionModes(),
     };
   }
   getSupportedModes(): ProviderMode[] {
     return [...SUPPORTED_MODES];
+  }
+  getSupportedPermissionModes(mode?: ProviderMode): PermissionMode[] {
+    const targetMode = mode ?? this.getMode();
+    return targetMode === "cli" ? [...CLI_SUPPORTED_PERMISSION_MODES] : [];
   }
   getDisplayName(): string {
     return DISPLAY;
